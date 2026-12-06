@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Bug fixes
+
+- A write that could not be saved, because the collection's lock or a temporary file could not be had or written (e.g. in a folder that became read-only), still logged the `IOException` at ERROR and threw a `JsonDBException` without a cause, so the reason only reached the log. The exception now carries the `IOException` as its cause and says what failed, and nothing is logged at ERROR, as 1.1.63 announced. A failure to replace the collection file with the written temporary file is no longer logged either. The public `JsonWriter` methods that returned `false` for such a failure now throw the `JsonDBException` instead. (#120)
+
 ## 1.1.93
 
 ### New features
