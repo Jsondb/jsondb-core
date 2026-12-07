@@ -49,14 +49,26 @@ jobs:
       - name: Build the app and test APKs
         run: ./gradlew -p android-test :app:assembleDebug :app:assembleDebugAndroidTest
 
+      # The emulator sometimes doesn't exit after the tests have passed, and the action waits for it
+      # (#117). So this step has its own timeout and doesn't fail the job itself: the tests leave a
+      # marker when they pass, and the next step fails the job without it.
       - name: Run the tests on the emulator
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        timeout-minutes: 15
+        continue-on-error: true
         with:
           api-level: ${{ matrix.api-level }}
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: ./gradlew -p android-test :app:connectedDebugAndroidTest
+          script: ./gradlew -p android-test :app:connectedDebugAndroidTest && touch "$RUNNER_TEMP/android-tests-passed"
+
+      - name: Check that the tests passed
+        run: |
+          if [ ! -f "$RUNNER_TEMP/android-tests-passed" ]; then
+            echo "::error::The instrumented tests did not pass, or the emulator never ran them"
+            exit 1
+          fi
 
       - name: Upload the test reports
         if: failure()
