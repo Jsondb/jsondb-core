@@ -151,15 +151,14 @@ public class JsonWriter {
         syncDirectory(collectionFile.toAbsolutePath().getParent());
       }
     } catch (IOException e) {
-      logger.error("Failed to move temporary collection file {} to collection file {}", tFile.getFileName(), collectionFile.getFileName(), e);
-      try {
-        Files.deleteIfExists(tFile);
-      } catch (IOException de) {
-        logger.error("Failed to delete temporary collection file {}", tFile.getFileName(), de);
-      }
-      throw new JsonDBException("Failed to save collection " + collectionName
-          + ", could not replace collection file " + collectionFile.toAbsolutePath(), e);
+      deleteQuietly(tFile);
+      throw failedToSave("could not replace collection file " + collectionFile.toAbsolutePath(), e);
     }
+  }
+
+  private JsonDBException failedToSave(String reason, IOException cause) {
+    return new JsonDBException("Failed to save collection " + collectionName + ", " + reason
+        + "; nothing was changed", cause);
   }
 
   /**
@@ -170,8 +169,10 @@ public class JsonWriter {
    * @param documents the documents the collection file must contain, in order
    * @param ignoreReadonly write even if the collection is loaded readonly; schema updates need this
    * @param lineTransform applied to each serialized document before it is written, or null
-   * @return true if the file was replaced, false if the lock or the temporary file could not be had or
-   *         the temporary file could not be written; the collection file is unchanged then
+   * @return true; a write that does not replace the collection file throws instead
+   * @throws JsonDBException if the lock or the temporary file could not be had, or the temporary file
+   *         could not be written or moved into place, with the IOException as its cause; the collection
+   *         file is unchanged then. It is not logged, the caller gets it (issue #120).
    */
   private boolean writeCollectionFile(Collection<?> documents, boolean ignoreReadonly, UnaryOperator<String> lineTransform) {
     if (!ignoreReadonly && cmd.isReadOnly()) {
@@ -183,16 +184,14 @@ public class JsonWriter {
       try {
         lock = acquireLock();
       } catch (IOException e) {
-        logger.error("Failed to acquire lock for collection file {}", collectionFile.getFileName(), e);
-        return false;
+        throw failedToSave("could not lock the collection file", e);
       }
 
       Path tFile;
       try {
         tFile = createTempFile();
       } catch (IOException e) {
-        logger.error("Failed to create temporary file for collection {}", collectionName, e);
-        return false;
+        throw failedToSave("could not create a temporary file in " + collectionFile.toAbsolutePath().getParent(), e);
       }
       // On the disk a FileOutputStream, whose sync() is a plain fsync. FileChannel.force() is F_FULLFSYNC
       // on macOS with Java 9 and later, which makes every write several times slower. Other file systems
@@ -206,9 +205,8 @@ public class JsonWriter {
           tChannel = FileChannel.open(tFile, StandardOpenOption.WRITE);
         }
       } catch (IOException e) {
-        logger.error("Failed to open temporary collection file {}", tFile.getFileName(), e);
         deleteQuietly(tFile);
-        return false;
+        throw failedToSave("could not open temporary file " + tFile.toAbsolutePath(), e);
       }
 
       try (OutputStream out = null != tFos ? tFos : Channels.newOutputStream(tChannel);
@@ -232,9 +230,8 @@ public class JsonWriter {
         deleteQuietly(tFile);
         throw new InvalidJsonDbApiUsageException("Failed Json Processing for collection " + collectionName, e);
       } catch (IOException e) {
-        logger.error("Failed to write temporary collection file {}", tFile.getFileName(), e);
         deleteQuietly(tFile);
-        return false;
+        throw failedToSave("could not write temporary file " + tFile.toAbsolutePath(), e);
       }
 
       moveIntoPlace(tFile);
@@ -291,7 +288,9 @@ public class JsonWriter {
    * @param objectToSave new Object that is being inserted or updated.
    * @param <T> Type annotated with {@link io.jsondb.annotation.Document} annotation
    *            and member of the baseScanPackage
-   * @return true if success
+   * @return true; a write that fails throws instead of returning false
+   * @throws JsonDBException if the collection file could not be replaced, with the IOException as its
+   *         cause; the file is unchanged then
    */
   public <T> boolean appendToJsonFile(Collection<T> collection, Object objectToSave) {
     List<Object> documents = new ArrayList<Object>(collection);
@@ -307,7 +306,9 @@ public class JsonWriter {
    * @param batchToSave collection of objects to append.
    * @param <T> Type annotated with {@link io.jsondb.annotation.Document} annotation
    *            and member of the baseScanPackage
-   * @return true if success
+   * @return true; a write that fails throws instead of returning false
+   * @throws JsonDBException if the collection file could not be replaced, with the IOException as its
+   *         cause; the file is unchanged then
    */
   public <T> boolean appendToJsonFile(Collection<T> collection, Collection<? extends T> batchToSave) {
     List<Object> documents = new ArrayList<Object>(collection);
@@ -323,7 +324,9 @@ public class JsonWriter {
    * @param id id of objects to be removed.
    * @param <T> Type annotated with {@link io.jsondb.annotation.Document} annotation
    *            and member of the baseScanPackage
-   * @return true if success
+   * @return true; a write that fails throws instead of returning false
+   * @throws JsonDBException if the collection file could not be replaced, with the IOException as its
+   *         cause; the file is unchanged then
    */
   public <T> boolean removeFromJsonFile(Map<Object, T> collection, Object id) {
     List<Object> documents = new ArrayList<Object>(collection.size());
@@ -343,7 +346,9 @@ public class JsonWriter {
    * @param removeIds ids of objects to be removed.
    * @param <T> Type annotated with {@link io.jsondb.annotation.Document} annotation
    *            and member of the baseScanPackage
-   * @return true if success
+   * @return true; a write that fails throws instead of returning false
+   * @throws JsonDBException if the collection file could not be replaced, with the IOException as its
+   *         cause; the file is unchanged then
    */
   public <T> boolean removeFromJsonFile(Map<Object, T> collection, Set<Object> removeIds) {
     List<Object> documents = new ArrayList<Object>(collection.size());
@@ -364,7 +369,9 @@ public class JsonWriter {
    * @param objectToSave the actual object to save.
    * @param <T> Type annotated with {@link io.jsondb.annotation.Document} annotation
    *            and member of the baseScanPackage
-   * @return true if success
+   * @return true; a write that fails throws instead of returning false
+   * @throws JsonDBException if the collection file could not be replaced, with the IOException as its
+   *         cause; the file is unchanged then
    */
   public <T> boolean updateInJsonFile(Map<Object, T> collection, Object id, T objectToSave) {
     List<Object> documents = new ArrayList<Object>(collection.size());
@@ -382,7 +389,9 @@ public class JsonWriter {
    * @param modifiedObjects objects to update.
    * @param <T> Type annotated with {@link io.jsondb.annotation.Document} annotation
    *            and member of the baseScanPackage
-   * @return true if success
+   * @return true; a write that fails throws instead of returning false
+   * @throws JsonDBException if the collection file could not be replaced, with the IOException as its
+   *         cause; the file is unchanged then
    */
   public <T> boolean updateInJsonFile(Map<Object, T> collection, Map<Object, T> modifiedObjects) {
     List<Object> documents = new ArrayList<Object>(collection.size());
@@ -400,7 +409,9 @@ public class JsonWriter {
    * @param ignoreReadonly force rewrite even if the collection is marked readonly this is necessary for schemaupdate.
    * @param <T> Type annotated with {@link io.jsondb.annotation.Document} annotation
    *            and member of the baseScanPackage
-   * @return true if success
+   * @return true; a write that fails throws instead of returning false
+   * @throws JsonDBException if the collection file could not be replaced, with the IOException as its
+   *         cause; the file is unchanged then
    */
   public <T> boolean reWriteJsonFile(Collection<T> collection, boolean ignoreReadonly) {
     return writeCollectionFile(collection, ignoreReadonly, null);
@@ -415,7 +426,9 @@ public class JsonWriter {
    * @param newKey String representing the new key/field
    * @param <T> Type annotated with {@link io.jsondb.annotation.Document} annotation
    *            and member of the baseScanPackage
-   * @return true if success
+   * @return true; a write that fails throws instead of returning false
+   * @throws JsonDBException if the collection file could not be replaced, with the IOException as its
+   *         cause; the file is unchanged then
    * @deprecated JsonDB no longer uses this: updateCollectionSchema renames properties in the parsed
    *             documents instead (issue #57), because a text replacement can also change a matching
    *             key inside a nested object or a string value. It will be removed in a future release.
