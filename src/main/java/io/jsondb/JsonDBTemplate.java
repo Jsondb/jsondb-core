@@ -348,13 +348,6 @@ public class JsonDBTemplate implements JsonDBOperations, AutoCloseable {
   }
 
   /**
-   * Every write operation calls this before it changes the collection in memory, so memory never holds a
-   * change the collection file does not
-   *
-   * @param saved the result of the JsonWriter operation
-   * @throws JsonDBException if the write did not reach the collection file; JsonWriter has logged why
-   */
-  /**
    * @return the ids for a batch's documents that have none, never one already in the collection or
    *     set on another document of the batch
    */
@@ -367,6 +360,14 @@ public class JsonDBTemplate implements JsonDBOperations, AutoCloseable {
     return ids;
   }
 
+  /**
+   * Every write operation calls this before it changes the collection in memory, so memory never holds a
+   * change the collection file does not. JsonWriter throws a JsonDBException with the cause for a write
+   * that fails; this guards against one that reports failure without throwing.
+   *
+   * @param saved the result of the JsonWriter operation
+   * @throws JsonDBException if the write did not reach the collection file
+   */
   private static void requireSaved(boolean saved, String collectionName) {
     if (!saved) {
       throw new JsonDBException("Failed to save collection " + collectionName + ", nothing was changed");

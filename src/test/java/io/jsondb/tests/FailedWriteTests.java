@@ -21,11 +21,17 @@
 package io.jsondb.tests;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.IOException;
+import java.io.PrintStream;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 
@@ -44,6 +50,8 @@ import io.jsondb.tests.model.Site;
  * A write that cannot reach the collection file, here because the database folder is read-only so no
  * temporary file can be created, must fail with a JsonDBException and leave memory and file unchanged.
  * Most operations used to return normally instead, so callers believed a write had been saved.
+ * The exception carries the IOException as its cause, and nothing is logged at ERROR, because the caller
+ * gets the failure (issue #120).
  */
 public class FailedWriteTests {
   private String dbFilesLocation = "src/test/resources/dbfiles/failedWriteTests";
@@ -84,13 +92,29 @@ public class FailedWriteTests {
     void run();
   }
 
-  private void assertFailsAndChangesNothing(Write write) throws Exception {
+  /**
+   * Runs the write, which must fail with a JsonDBException caused by an IOException, and returns what was
+   * logged to System.err meanwhile
+   */
+  private String assertFailsWithCause(Write write) throws Exception {
+    PrintStream original = System.err;
+    ByteArrayOutputStream captured = new ByteArrayOutputStream();
+    System.setErr(new PrintStream(captured, true, "UTF-8"));
     try {
       write.run();
       fail("a write that could not be saved returned normally");
     } catch (JsonDBException expected) {
-      // the write was reported as failed
+      assertTrue("expected an IOException as the cause, got " + expected.getCause(),
+          expected.getCause() instanceof IOException);
+    } finally {
+      System.setErr(original);
     }
+    return captured.toString("UTF-8");
+  }
+
+  private void assertFailsAndChangesNothing(Write write) throws Exception {
+    String logged = assertFailsWithCause(write);
+    assertFalse("a failure thrown to the caller was also logged: " + logged, logged.contains("ERROR"));
     List<Site> all = jsonDBTemplate.findAll(Site.class);
     assertEquals(2, all.size());
     assertEquals("one", jsonDBTemplate.findById("1", Site.class).getLocation());
@@ -160,5 +184,25 @@ public class FailedWriteTests {
   @Test
   public void testFindAllAndModify() throws Exception {
     assertFailsAndChangesNothing(() -> jsonDBTemplate.findAllAndModify("/.", Update.update("location", "changed"), Site.class));
+  }
+
+  /**
+   * The last step, replacing the collection file with the temporary file, fails too if a folder has taken
+   * the collection file's place
+   */
+  @Test
+  public void testFailedReplaceOfTheCollectionFile() throws Exception {
+    dbFilesFolder.setWritable(true);
+    Path collectionFile = sitesJson.toPath();
+    Files.delete(collectionFile);
+    Files.createDirectory(collectionFile);
+    Files.createFile(collectionFile.resolve("blocker"));
+    try {
+      String logged = assertFailsWithCause(() -> jsonDBTemplate.insert(site("3", "three")));
+      assertFalse("a failure thrown to the caller was also logged: " + logged, logged.contains("ERROR"));
+      assertEquals(2, jsonDBTemplate.findAll(Site.class).size());
+    } finally {
+      Util.delete(collectionFile);
+    }
   }
 }
